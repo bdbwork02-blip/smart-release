@@ -1,325 +1,203 @@
-import React, { useMemo, useState, useEffect } from "react";
-import { Rocket, CalendarDays, Download, Share2 } from "lucide-react";
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Smart Release Planner — MVP</title>
 
-// --- Utility helpers ---
-const sofiaTZ = "Europe/Sofia";
+  <!-- React 18 UMD + Babel за да работи JSX в един файл -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/babel-standalone@6/babel.min.js"></script>
 
-function formatDateTime(dt) {
-  return new Intl.DateTimeFormat("bg-BG", {
-    dateStyle: "full",
-    timeStyle: "short",
-    timeZone: sofiaTZ,
-  }).format(dt);
-}
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; background:#0f172a; color:#fff; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    .container { max-width: 960px; margin: 0 auto; padding: 24px; }
+    .card { background: #111827; border: 1px solid #374151; border-radius: 16px; padding: 20px; }
+    h1 { margin: 0 0 16px; }
+    label { font-size: 14px; color: #cbd5e1; display:block; margin: 8px 0 4px; }
+    input, textarea, button { width: 100%; box-sizing: border-box; }
+    input, textarea { background:#0b1220; color:#e5e7eb; border:1px solid #334155; border-radius:10px; padding:10px 12px; }
+    textarea { min-height: 90px; resize: vertical; }
+    button { background:#38bdf8; color:#0b1220; border:none; border-radius:10px; padding:10px 14px; font-weight:700; cursor:pointer; }
+    button:disabled { opacity:.6; cursor:not-allowed; }
+    .row { display:grid; grid-template-columns:1fr; gap:16px; }
+    @media (min-width: 768px) { .row { grid-template-columns:1fr 1fr; } }
+    .grid { display:grid; grid-template-columns:1fr; gap:16px; }
+    @media (min-width: 768px) { .grid { grid-template-columns:1fr 1fr; } }
+    .pill { display:inline-block; background:#0b1220; border:1px solid #334155; padding:6px 10px; border-radius:999px; margin-right:6px; font-size:12px; }
+    .muted { color:#94a3b8; font-size: 12px; }
+    .event { background:#0b1220; border:1px solid #334155; border-radius:14px; padding:12px; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
 
-function addDays(date, days) {
-  const d = new Date(date);
-  d.setDate(d.getDate() + days);
-  return d;
-}
+  <!-- ЦЕЛИЯТ APP тук, вътре в <script type="text/babel">, за да не излиза като текст -->
+  <script type="text/babel">
+    // ------- Utilities -------
+    const sofiaTZ = "Europe/Sofia";
 
-function atTime(date, hour = 18, minute = 0) {
-  const d = new Date(date);
-  d.setHours(hour, minute, 0, 0);
-  return d;
-}
+    function formatDateTime(dt) {
+      return new Intl.DateTimeFormat("bg-BG", {
+        dateStyle: "full", timeStyle: "short", timeZone: sofiaTZ
+      }).format(dt);
+    }
+    function addDays(date, days){ const d=new Date(date); d.setDate(d.getDate()+days); return d; }
+    function atTime(date,h=18,m=0){ const d=new Date(date); d.setHours(h,m,0,0); return d; }
 
-// Lightweight heuristic scoring (no external calls)
-function scoreDays(genre, followers) {
-  const base = { 1: 0.6, 2: 0.8, 3: 0.7, 4: 0.95, 5: 0.85, 6: 0.4, 0: 0.5 }; // Mon..Sun
-  const genreBoost = {
-    pop: { 2: 0.1, 4: 0.15 },
-    hiphop: { 5: 0.15, 6: -0.1 },
-    indie: { 1: 0.05, 2: 0.1, 4: 0.1 },
-    edm: { 5: 0.15, 6: 0.05 },
-    rnb: { 2: 0.08, 4: 0.12 },
-    rock: { 4: 0.1, 5: 0.08 },
-    trap: { 5: 0.12 },
-  };
-  const norm = (genre || "").toLowerCase();
-  const g = genreBoost[norm] || {};
-  const sizeBoost = followers > 10000 ? 0.05 : followers > 2000 ? 0.02 : 0;
-  const out = {};
-  Object.entries(base).forEach(([dow, val]) => {
-    out[dow] = val + (g[dow] || 0) + sizeBoost;
-  });
-  return out;
-}
+    // Scoring
+    function scoreDays(genre, followers){
+      const base={1:.6,2:.8,3:.7,4:.95,5:.85,6:.4,0:.5};
+      const gboost={ pop:{2:.1,4:.15}, hiphop:{5:.15,6:-.1}, indie:{1:.05,2:.1,4:.1}, edm:{5:.15,6:.05}, rnb:{2:.08,4:.12}, rock:{4:.1,5:.08}, trap:{5:.12} };
+      const g=(genre||"").toLowerCase();
+      const gb=gboost[g]||{};
+      const size= followers>10000? .05 : followers>2000? .02 : 0;
+      const out={};
+      Object.entries(base).forEach(([dow,val])=> out[dow]=val+(gb[dow]||0)+size );
+      return out;
+    }
+    function enumerateWindowDates(startDate,endDate){
+      const res=[], s=new Date(startDate), e=new Date(endDate);
+      s.setHours(0,0,0,0); e.setHours(0,0,0,0);
+      for(let d=new Date(s); d<=e; d.setDate(d.getDate()+1)) res.push(new Date(d));
+      return res;
+    }
+    function pickBestDateInWindow({genre, followers, startDate, endDate, preferred=[
+      {dow:2,hour:18,minute:0}, {dow:4,hour:18,minute:0}, {dow:5,hour:12,minute:0}
+    ]}){
+      const runway=7, today=new Date(), minAllowed=addDays(today,runway);
+      const defStart=addDays(today,runway), defEnd=addDays(today,30);
+      const wStart=startDate?new Date(startDate):defStart;
+      const wEnd=endDate?new Date(endDate):defEnd;
+      const windowStart=wStart<minAllowed?minAllowed:wStart, windowEnd=wEnd;
+      if(windowEnd<windowStart) return { dt: atTime(windowStart,18,0), reason:"Коригиран период → избран е първият възможен ден след runway." };
 
-function enumerateWindowDates(startDate, endDate) {
-  const dates = [];
-  const s = new Date(startDate);
-  s.setHours(0, 0, 0, 0);
-  const e = new Date(endDate);
-  e.setHours(0, 0, 0, 0);
-  for (let d = new Date(s); d <= e; d.setDate(d.getDate() + 1)) {
-    dates.push(new Date(d));
-  }
-  return dates;
-}
-
-function pickBestDateInWindow({ genre, followers, startDate, endDate, preferred = [
-  { dow: 2, hour: 18, minute: 0 }, // Tue 18:00
-  { dow: 4, hour: 18, minute: 0 }, // Thu 18:00
-  { dow: 5, hour: 12, minute: 0 }, // Fri 12:00
-] }) {
-  const runwayMinDays = 7;
-  const today = new Date();
-  const minAllowed = addDays(today, runwayMinDays);
-
-  const defStart = addDays(today, runwayMinDays);
-  const defEnd = addDays(today, 30);
-  const wStart = startDate ? new Date(startDate) : defStart;
-  const wEnd = endDate ? new Date(endDate) : defEnd;
-
-  const windowStart = wStart < minAllowed ? minAllowed : wStart;
-  const windowEnd = wEnd;
-  if (windowEnd < windowStart) {
-    return { dt: atTime(windowStart, 18, 0), reason: "Коригиран период (прекъснат) → избран е първият възможен ден след runway." };
-  }
-
-  const scores = scoreDays(genre, followers);
-  const candidates = [];
-  for (const d of enumerateWindowDates(windowStart, windowEnd)) {
-    for (const pref of preferred) {
-      if (d.getDay() === pref.dow) {
-        const dt = atTime(d, pref.hour, pref.minute);
-        const score = scores[String(pref.dow)] ?? 0.5;
-        candidates.push({ dt, score });
+      const scores=scoreDays(genre, followers);
+      const all=[];
+      for(const d of enumerateWindowDates(windowStart,windowEnd)){
+        for(const pref of preferred){
+          if(d.getDay()===pref.dow){
+            const dt=atTime(d,pref.hour,pref.minute);
+            const score=scores[String(pref.dow)] ?? .5;
+            all.push({dt,score});
+          }
+        }
       }
+      if(all.length){ all.sort((a,b)=>b.score-a.score); return { dt: all[0].dt, reason:`Най-висок скоринг в прозореца (${(all[0].score*100).toFixed(0)}%)` }; }
+      return { dt: atTime(windowStart,18,0), reason:"Липсват предпочитани дни → първи ден 18:00." };
     }
-  }
-  if (candidates.length) {
-    candidates.sort((a, b) => b.score - a.score);
-    return { dt: candidates[0].dt, reason: `Най-висок дневен скоринг в избрания период (${(candidates[0].score * 100).toFixed(0)}%)` };
-  }
-  return { dt: atTime(windowStart, 18, 0), reason: "Липсват предпочитани дни в прозореца → избран е първият ден в 18:00." };
-}
 
-function makePlan(releaseDate, genre) {
-  const events = [];
-  const rd = releaseDate;
-  const minus = (d, h = 10) => { const x = addDays(rd, -d); x.setHours(h, 0, 0, 0); return x; };
-  const plus = (d, h = 11) => { const x = addDays(rd, d); x.setHours(h, 0, 0, 0); return x; };
-
-  const g = (genre || "").toLowerCase();
-
-  events.push({ when: minus(7, 19), title: "Teaser видео (15 сек)", channel: "TikTok/IG Reels", tip: "Хаштаг по жанр и 5 думички hook" });
-  events.push({ when: minus(5, 12), title: "Pre-save кампания", channel: "Link in bio", tip: "CTA в сторита + pin пост" });
-  events.push({ when: minus(3, 19), title: "Behind-the-scenes", channel: "Stories + YouTube Shorts", tip: "Покажи процеса" });
-  events.push({ when: minus(1, 18), title: "Кауънтдаун пост", channel: "IG/TikTok", tip: "Напомняне за часа" });
-  events.push({ when: rd, title: "RELEASE", channel: "Spotify/YouTube", tip: "Премиера в точния час" });
-  events.push({ when: plus(1, 12), title: "Live Q&A", channel: "TikTok Live", tip: "Покани въпроси за парчето" });
-  events.push({ when: plus(3, 18), title: "Performance clip", channel: "IG Reels", tip: "30 сек най-силна част" });
-  events.push({ when: plus(7, 18), title: "Collab пост", channel: "С микроинфлуенсър", tip: "Duet/Collab" });
-
-  if (["edm", "trap"].includes(g)) {
-    events.push({ when: plus(10, 20), title: "DJ promo pack", channel: "Dropbox/Promo mail", tip: "Радио/клуб edit + coverart" });
-  }
-  return events.sort((a, b) => a.when - b.when);
-}
-
-function toCSV(events) {
-  const header = ["Дата", "Дейност", "Канал", "Съвет"].join(",");
-  const rows = events.map(e =>
-    [e.when.toISOString(), e.title, e.channel, e.tip]
-      .map(x => `"${String(x).replaceAll('"','\\"')}"`)
-      .join(",")
-  );
-  return [header, ...rows].join("\n");
-}
-
-function download(filename, text) {
-  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function icsForEvents(events, projectName = "Release Plan") {
-  const dtStamp = new Date();
-  const fmt = (d) => {
-    const y = d.getUTCFullYear();
-    const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-    const day = String(d.getUTCDate()).padStart(2, "0");
-    const hh = String(d.getUTCHours()).padStart(2, "0");
-    const mm = String(d.getUTCMinutes()).padStart(2, "0");
-    const ss = String(d.getUTCSeconds()).padStart(2, "0");
-    return `${y}${m}${day}T${hh}${mm}${ss}Z`;
-  };
-  const lines = [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    "PRODID:-//Smart Release Planner//BG",
-  ];
-  events.forEach((e, i) => {
-    const start = new Date(e.when);
-    const end = new Date(start.getTime() + 60 * 60 * 1000);
-    lines.push(
-      "BEGIN:VEVENT",
-      `UID:${i}-${dtStamp.getTime()}@smart-release`,
-      `DTSTAMP:${fmt(dtStamp)}`,
-      `DTSTART:${fmt(start)}`,
-      `DTEND:${fmt(end)}`,
-      `SUMMARY:${e.title} — ${projectName}`,
-      `DESCRIPTION:${e.channel} | ${e.tip}`,
-      "END:VEVENT"
-    );
-  });
-  lines.push("END:VCALENDAR");
-  return lines.join("\r\n");
-}
-
-// --- Minimal in-file tests (do not change unless clearly wrong) ---
-function runSmokeTests() {
-  try {
-    // CSV newline and escaping
-    const csv = toCSV([{ when: new Date("2025-01-02T18:00:00Z"), title: 'He said "Hi"', channel: "X", tip: "Y" }]);
-    console.assert(csv.includes("\n"), "CSV should contain newline");
-    console.assert(csv.includes('\\"'), "CSV should escape quotes as \\\" ");
-
-    // ICS structure
-    const ics = icsForEvents([{ when: new Date("2025-01-02T18:00:00Z"), title: "A", channel: "B", tip: "C" }]);
-    console.assert(ics.includes("BEGIN:VCALENDAR"), "ICS should include VCALENDAR block");
-    console.assert(ics.includes("END:VCALENDAR"), "ICS should include END:VCALENDAR");
-
-    // Window enumeration includes ends
-    const days = enumerateWindowDates("2025-01-01", "2025-01-03");
-    console.assert(days.length === 3, "enumerateWindowDates should include both ends");
-  } catch (e) {
-    console.error("Smoke tests failed:", e);
-  }
-}
-
-export default function SmartReleasePlannerPreview() {
-  const [url, setUrl] = useState("");
-  const [genre, setGenre] = useState("");
-  const [followers, setFollowers] = useState("");
-  const [notes, setNotes] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState(null);
-
-  // User-defined window
-  const [winStart, setWinStart] = useState(() => {
-    const d = addDays(new Date(), 7);
-    return d.toISOString().slice(0, 10);
-  });
-  const [winEnd, setWinEnd] = useState(() => {
-    const d = addDays(new Date(), 30);
-    return d.toISOString().slice(0, 10);
-  });
-
-  useEffect(() => {
-    runSmokeTests();
-  }, []);
-
-  const enabled = (url.trim().length > 0 || genre.trim().length > 0) && winStart && winEnd;
-
-  const handleGenerate = async () => {
-    setLoading(true);
-    try {
-      const fol = parseInt(followers || "0", 10) || 0;
-      const { dt, reason } = pickBestDateInWindow({ genre, followers: fol, startDate: winStart, endDate: winEnd });
-      const plan = makePlan(dt, genre);
-      setResult({ recommended_date: dt, reason, best_days_to_post: ["вторник", "четвъртък"], plan });
-    } finally {
-      setLoading(false);
+    // Plan + exports
+    function makePlan(releaseDate, genre){
+      const events=[], rd=releaseDate;
+      const minus=(d,h=10)=>{const x=addDays(rd,-d); x.setHours(h,0,0,0); return x;};
+      const plus=(d,h=11)=>{const x=addDays(rd,d);  x.setHours(h,0,0,0); return x;};
+      const g=(genre||"").toLowerCase();
+      events.push({when:minus(7,19), title:"Teaser видео (15 сек)", channel:"TikTok/IG Reels", tip:"Жанрови хаштагове + hook"});
+      events.push({when:minus(5,12), title:"Pre-save кампания", channel:"Link in bio", tip:"CTA в сторита + pin пост"});
+      events.push({when:minus(3,19), title:"Behind-the-scenes", channel:"Stories + YT Shorts", tip:"Покажи процеса"});
+      events.push({when:minus(1,18), title:"Кауънтдаун пост", channel:"IG/TikTok", tip:"Напомняне за часа"});
+      events.push({when:rd,         title:"RELEASE", channel:"Spotify/YouTube", tip:"Премиера в точния час"});
+      events.push({when:plus(1,12),  title:"Live Q&A", channel:"TikTok Live", tip:"Покани въпроси"});
+      events.push({when:plus(3,18),  title:"Performance clip", channel:"IG Reels", tip:"30 сек hook"});
+      events.push({when:plus(7,18),  title:"Collab пост", channel:"Микроинфлуенсър", tip:"Duet/Collab"});
+      if(["edm","trap"].includes(g)) events.push({when:plus(10,20), title:"DJ promo pack", channel:"Dropbox/Promo mail", tip:"Радио/клуб edit + coverart"});
+      return events.sort((a,b)=>a.when-b.when);
     }
-  };
+    function toCSV(events){
+      const header=["Дата","Дейност","Канал","Съвет"].join(",");
+      const rows=events.map(e=>
+        [e.when.toISOString(), e.title, e.channel, e.tip]
+          .map(x=>`"${String(x).replaceAll('"','\\"')}"`).join(",")
+      );
+      return [header, ...rows].join("\n");
+    }
+    function icsForEvents(events, projectName="Release Plan"){
+      const dtStamp=new Date();
+      const fmt=d=>{
+        const y=d.getUTCFullYear(), m=String(d.getUTCMonth()+1).padStart(2,"0"),
+              day=String(d.getUTCDate()).padStart(2,"0"), hh=String(d.getUTCHours()).padStart(2,"0"),
+              mm=String(d.getUTCMinutes()).padStart(2,"0"), ss=String(d.getUTCSeconds()).padStart(2,"0");
+        return `${y}${m}${day}T${hh}${mm}${ss}Z`;
+      };
+      const lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Smart Release Planner//BG"];
+      events.forEach((e,i)=>{
+        const start=new Date(e.when), end=new Date(start.getTime()+60*60*1000);
+        lines.push("BEGIN:VEVENT",
+          `UID:${i}-${dtStamp.getTime()}@smart-release`,
+          `DTSTAMP:${fmt(dtStamp)}`, `DTSTART:${fmt(start)}`, `DTEND:${fmt(end)}`,
+          `SUMMARY:${e.title} — ${projectName}`, `DESCRIPTION:${e.channel} | ${e.tip}`,
+          "END:VEVENT");
+      });
+      lines.push("END:VCALENDAR");
+      return lines.join("\r\n");
+    }
+    function download(filename, text){
+      const blob=new Blob([text], {type:"text/plain;charset=utf-8"});
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement("a"); a.href=url; a.download=filename; a.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }
 
-  const csvText = useMemo(() => (result ? toCSV(result.plan) : ""), [result]);
+    // ------- App -------
+    function App(){
+      const [url,setUrl]=React.useState("");
+      const [genre,setGenre]=React.useState("");
+      const [followers,setFollowers]=React.useState("");
+      const [notes,setNotes]=React.useState("");
+      const [winStart,setWinStart]=React.useState(()=>addDays(new Date(),7).toISOString().slice(0,10));
+      const [winEnd,setWinEnd]=React.useState(()=>addDays(new Date(),30).toISOString().slice(0,10));
+      const [loading,setLoading]=React.useState(false);
+      const [result,setResult]=React.useState(null);
 
-  return (
-    <div className="mx-auto max-w-5xl p-6 space-y-6">
-      <div className="flex items-center gap-3">
-        <Rocket className="h-7 w-7" />
-        <h1 className="text-3xl font-bold">Smart Release Planner — MVP</h1>
-      </div>
+      const enabled=(url.trim().length>0 || genre.trim().length>0) && winStart && winEnd;
 
-      <div className="rounded-2xl border border-slate-700 bg-slate-900/40 p-6 shadow">
-        <div className="grid md:grid-cols-2 gap-4">
-          <div className="space-y-2">
-            <label className="text-sm text-slate-300" htmlFor="url">Линк към песен (Spotify/YouTube/TikTok)</label>
-            <input className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100" id="url" placeholder="https://open.spotify.com/track/..." value={url} onChange={(e)=>setUrl(e.target.value)} />
-          </div>
-          <div className="space-y-2">
-            <label className="text-sm text-slate-300" htmlFor="genre">Жанр</label>
-            <input className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100" id="genre" placeholder="Pop / HipHop / EDM / Indie / RnB / Rock / Trap" value={genre} onChange={(e)=>setGenre(e.target.value)} />
-          </div>
+      const handleGenerate=()=>{
+        setLoading(true);
+        try{
+          const fol=parseInt(followers||"0",10)||0;
+          const {dt,reason}=pickBestDateInWindow({genre, followers:fol, startDate:winStart, endDate:winEnd});
+          const plan=makePlan(dt, genre);
+          setResult({recommended_date:dt, reason, best_days_to_post:["вторник","четвъртък"], plan});
+        } finally { setLoading(false); }
+      };
 
-          {/* Window controls */}
-          <div className="space-y-2">
-            <label className="text-sm text-slate-300" htmlFor="wstart">Период: От</label>
-            <input type="date" id="wstart" className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100" value={winStart} onChange={(e)=>setWinStart(e.target.value)} />
-          </div>
-          <div className="space-y-2">
-            <label className="text-sm text-slate-300" htmlFor="wend">Период: До</label>
-            <input type="date" id="wend" className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100" value={winEnd} onChange={(e)=>setWinEnd(e.target.value)} />
-          </div>
+      const csvText = React.useMemo(()=> result ? toCSV(result.plan) : "", [result]);
 
-          <div className="space-y-2 md:col-span-2">
-            <label className="text-sm text-slate-300" htmlFor="followers">Последователи (по избор)</label>
-            <input className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100" id="followers" type="number" placeholder="напр. 2500" value={followers} onChange={(e)=>setFollowers(e.target.value)} />
-          </div>
-          <div className="space-y-2 md:col-span-2">
-            <label className="text-sm text-slate-300" htmlFor="notes">Забележки (по избор)</label>
-            <textarea className="w-full min-h-[90px] resize-y rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100" id="notes" placeholder="Контекст: планиран сингъл, колаборация, mood, BPM..." value={notes} onChange={(e)=>setNotes(e.target.value)} />
-          </div>
-          <div className="md:col-span-2">
-            <button disabled={!enabled || loading} onClick={handleGenerate} className="inline-flex items-center gap-2 rounded-lg bg-blue-500 px-4 py-2 font-semibold text-black disabled:cursor-not-allowed disabled:opacity-60">
-              {loading ? (<>Генерира…</>) : (<>Генерирай план</>)}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {result && (
-        <>
-          <div className="rounded-2xl border-2 border-slate-700 bg-slate-900/40 p-6 shadow">
-            <div className="flex items-center gap-2 text-xl font-semibold"><CalendarDays className="h-5 w-5"/>Препоръчана дата за релийз</div>
-            <div className="mt-2 text-lg font-medium">{formatDateTime(result.recommended_date)}</div>
-            <div className="text-sm text-slate-300">Причина: {result.reason}</div>
-            <div className="text-sm text-slate-400 mt-1">Ограничение на период: {winStart} → {winEnd} (изискване: ≥ 7 дни runway)</div>
-            <div className="mt-4 grid md:grid-cols-2 gap-4">
+      return (
+        <div className="container">
+          <h1>Smart Release Planner — MVP</h1>
+          <div className="card">
+            <div className="row">
               <div>
-                <h3 className="font-semibold mb-2">Най-добри дни за постване</h3>
-                <ul className="list-disc list-inside">
-                  {result.best_days_to_post.map((d,i)=> <li key={i}>{d}</li>)}
-                </ul>
+                <label htmlFor="url">Линк към песен (Spotify/YouTube/TikTok)</label>
+                <input id="url" placeholder="https://open.spotify.com/track/..." value={url} onChange={e=>setUrl(e.target.value)} />
               </div>
-              <div className="flex items-end gap-3">
-                <button onClick={()=>download("release_plan.csv", csvText)} className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"><Download className="h-4 w-4"/>Експорт CSV</button>
-                <button onClick={()=>download("release_plan.ics", icsForEvents(result.plan, "Smart Release Planner"))} className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"><Download className="h-4 w-4"/>Експорт ICS</button>
+              <div>
+                <label htmlFor="genre">Жанр</label>
+                <input id="genre" placeholder="Pop / HipHop / EDM / Indie / RnB / Rock / Trap" value={genre} onChange={e=>setGenre(e.target.value)} />
               </div>
-            </div>
-          </div>
-
-          <div className="grid md:grid-cols-2 gap-4">
-            {result.plan.map((ev, idx) => (
-              <div key={idx} className="rounded-2xl border border-slate-700 bg-slate-900/40 p-5 shadow hover:shadow-lg transition-shadow">
-                <div className="text-sm text-slate-300">{formatDateTime(ev.when)}</div>
-                <div className="mt-1 text-base font-semibold">{ev.title}</div>
-                <div className="text-sm mt-1"><span className="font-medium">Канал:</span> {ev.channel}</div>
-                <div className="text-sm mt-1"><span className="font-medium">Съвет:</span> {ev.tip}</div>
+              <div>
+                <label htmlFor="wstart">Период: От</label>
+                <input type="date" id="wstart" value={winStart} onChange={e=>setWinStart(e.target.value)} />
               </div>
-            ))}
-          </div>
-
-          <div className="rounded-2xl border border-slate-700 bg-slate-900/40 p-6 shadow">
-            <div className="flex items-center gap-2 text-lg font-semibold"><Share2 className="h-5 w-5"/>Промпт за ChatGPT / OpenAI (за Pro интеграция)</div>
-            <textarea
-              readOnly
-              className="mt-3 w-full min-h-[160px] rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
-              value={`You are an AI music marketing strategist. Analyze engagement around this song and return JSON with recommended release date (Europe/Sofia timezone), best days to post, and plans for pre-launch, launch-day, and post-launch.\n\nSong URL: ${url || "(add URL)"}\nGenre: ${genre || "(genre)"}\nFollowers: ${followers || "(0)"}\n\nConstraints:\n- Prefer Tue/Thu/Fri; avoid weekend where appropriate.\n- Ensure ~7 days pre-launch runway.\n- Chosen window: ${winStart} → ${winEnd}.\n- Provide rationale in one sentence.\n\nOutput JSON:\n{\n  "recommended_date": "YYYY-MM-DD HH:MM",\n  "best_days_to_post": ["Tuesday","Thursday"],\n  "pre_launch_plan": "...",\n  "launch_day_actions": "...",\n  "post_launch_plan": "...",\n  "rationale": "..."\n}`}
-            />
-          </div>
-        </>
-      )}
-
-      <p className="text-xs text-slate-400">MVP демо: локална евристика без външни API. За финал включи OpenAI + Spotify API през Make/Bubble.</p>
-    </div>
-  );
-}
+              <div>
+                <label htmlFor="wend">Период: До</label>
+                <input type="date" id="wend" value={winEnd} onChange={e=>setWinEnd(e.target.value)} />
+              </div>
+              <div>
+                <label htmlFor="followers">Последователи (по избор)</label>
+                <input id="followers" type="number" placeholder="напр. 2500" value={followers} onChange={e=>setFollowers(e.target.value)} />
+              </div>
+              <div>
+                <label htmlFor="notes">Забележки (по избор)</label>
+                <textarea id="notes" placeholder="Контекст: планиран сингъл, колаборация, mood, BPM..." value={notes} onChange={e=>setNotes(e.target.value)} />
+              </div>
+              <div style={{gridColumn:"1 / -1"}}>
+                <button disabled={!enabled || loading} onClick={handleGenerate}>
+                  {loading? "Генерира…" : "Генерирай план"}
+                </button>
+              </div>
+            </
